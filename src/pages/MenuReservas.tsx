@@ -383,46 +383,7 @@ if (opImpresion !== "SIN_IMPRIMIR") {
         dataLimpia.map(async (mr: MenuReserva) => {
           try {
             const respResumen = await cafeApi.get(`/pedidos/resumen/${mr.reserva._id}`);
-           const enviados: Record<string, number> = respResumen.data?.enviados || {};
-
-const esPaqueteMadre = (nombre?: string) =>
-  String(nombre || "").toUpperCase().includes("PAQUETE MADRE");
-
-const faltaAlgo = mr.productos.some((it: any) => {
-  const nombreProducto = it.producto?.nombre || "";
-  const pid = it.producto?._id;
-
-  // ✅ SOLO PAQUETE MADRE:
-  // aquí no usamos cantidad enviada, usamos bloques internos enviados.
-  if (esPaqueteMadre(nombreProducto)) {
-    const personas = Array.isArray(it.paqueteDetalle?.personas)
-      ? it.paqueteDetalle.personas
-      : [];
-
-    return personas.some((p: any) => {
-      const faltaCoctel = !!p.coctel && p.coctelEnviado !== true;
-      const faltaBebida = !!p.bebida && p.bebidaEnviada !== true;
-      const faltaEntrada = !!p.entrada && p.entradaEnviada !== true;
-      const faltaPlato = !!p.plato && p.platoEnviado !== true;
-      const faltaPostre = !!p.postre && p.postreEnviado !== true;
-
-      return (
-        faltaCoctel ||
-        faltaBebida ||
-        faltaEntrada ||
-        faltaPlato ||
-        faltaPostre
-      );
-    });
-  }
-
-  // ✅ PRODUCTOS NORMALES:
-  // se mantiene exactamente la lógica anterior.
-  const cantMenu = it.cantidad ?? 0;
-  const cantEnviada = pid ? (enviados[pid] ?? 0) : 0;
-
-  return cantMenu > cantEnviada;
-});
+  const faltaAlgo = respResumen.data?.faltaAlgo !== false;
 
             const cerrado = !!respResumen.data?.cerrado;
             const facturado = !!respResumen.data?.facturado;
