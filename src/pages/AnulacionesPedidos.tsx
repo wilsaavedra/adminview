@@ -65,6 +65,43 @@ interface ProductoAnulable {
   maxAnular: number;
 }
 
+// Interfaces exclusivas para paquetes especiales
+
+interface ComponentePaqueteAnulable {
+  campo: string;
+  nombre: string;
+  enviado: boolean;
+  puedeAnular: boolean;
+}
+
+interface PersonaPaqueteAnulable {
+  index: number;
+  datosOriginales: Record<string, any>;
+  componentes: ComponentePaqueteAnulable[];
+  tieneEnviados: boolean;
+  puedeAnularPersona: boolean;
+}
+
+interface PaqueteAnulable {
+  productoId: string;
+  itemId: string;
+  nombre: string;
+  tipo: string;
+  precio: number;
+  cantidad: number;
+  minimo: number;
+  cantidadEnviada: number;
+  maxAnular: number;
+  personas: PersonaPaqueteAnulable[];
+}
+
+interface SeleccionAnulacionPaquete {
+  paquete: PaqueteAnulable;
+  persona: PersonaPaqueteAnulable;
+  tipo: "COMPONENTE" | "PERSONA";
+  componente?: ComponentePaqueteAnulable;
+}
+
 const ymdLaPaz = (d: Date) =>
   new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/La_Paz",
@@ -90,7 +127,32 @@ export default function AnulacionesPedidos() {
   const [motivo, setMotivo] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const [snackOpen, setSnackOpen] = useState(false);
+// Estados exclusivos para paquetes especiales
+const [paquetesAnulables, setPaquetesAnulables] =
+  useState<PaqueteAnulable[]>([]);
+
+const [loadingPaquetes, setLoadingPaquetes] = useState(false);
+
+const [errorPaquetes, setErrorPaquetes] =
+  useState<string | null>(null);
+
+const [openDetallePaquete, setOpenDetallePaquete] =
+  useState(false);
+
+const [paqueteSeleccionado, setPaqueteSeleccionado] =
+  useState<PaqueteAnulable | null>(null);
+
+const [openAnularPaquete, setOpenAnularPaquete] =
+  useState(false);
+
+const [seleccionAnulacionPaquete, setSeleccionAnulacionPaquete] =
+  useState<SeleccionAnulacionPaquete | null>(null);
+
+const [motivoPaquete, setMotivoPaquete] = useState("");
+
+const [savingPaquete, setSavingPaquete] = useState(false);
+
+const [snackOpen, setSnackOpen] = useState(false);
   const [snackMsg, setSnackMsg] = useState("");
   const [snackSeverity, setSnackSeverity] = useState<"success" | "error" | "info">("success");
 
@@ -127,9 +189,52 @@ export default function AnulacionesPedidos() {
     await fetchMenuReservas();
   };
 
-  const abrirDetalle = async (mr: MenuReserva) => {
-    try {
-      setMrSeleccionada(mr);
+  // Consultar exclusivamente los paquetes especiales
+const cargarPaquetesAnulables = async (
+  reservaId: string
+): Promise<PaqueteAnulable[] | null> => {
+  try {
+    setLoadingPaquetes(true);
+    setErrorPaquetes(null);
+
+    const resp = await cafeApi.get(
+      `/pedidos/paquetes-anulables/${reservaId}`
+    );
+
+    const paquetes: PaqueteAnulable[] =
+      resp.data?.paquetes || [];
+
+    setPaquetesAnulables(paquetes);
+
+    return paquetes;
+
+  } catch (error) {
+    console.error("Error cargando paquetes:", error);
+
+    setPaquetesAnulables([]);
+    setErrorPaquetes(
+      "No se pudo cargar el detalle de los paquetes."
+    );
+
+    return null;
+
+  } finally {
+    setLoadingPaquetes(false);
+  }
+};
+
+const abrirDetalle = async (mr: MenuReserva) => {
+  try {
+    setMrSeleccionada(mr);
+
+    // Reiniciar exclusivamente el detalle de paquetes
+    setPaquetesAnulables([]);
+    setPaqueteSeleccionado(null);
+    setOpenDetallePaquete(false);
+    setOpenAnularPaquete(false);
+
+    // Consulta independiente de los productos normales
+    void cargarPaquetesAnulables(mr.reserva._id);
       setOpenDetalle(true);
       setLoadingDetalle(true);
       setProductosAnulables([]);
@@ -228,7 +333,119 @@ export default function AnulacionesPedidos() {
     }
   };
 
-  const filas = useMemo(() => reservas, [reservas]);
+  // ===================================================
+// FUNCIONES EXCLUSIVAS PARA PAQUETES ESPECIALES
+// ===================================================
+
+const abrirPaquete = (paquete: PaqueteAnulable) => {
+  setPaqueteSeleccionado(paquete);
+  setOpenDetallePaquete(true);
+};
+
+const abrirAnulacionComponente = (
+  paquete: PaqueteAnulable,
+  persona: PersonaPaqueteAnulable,
+  componente: ComponentePaqueteAnulable
+) => {
+  if (!componente.puedeAnular) return;
+
+  setSeleccionAnulacionPaquete({
+    paquete,
+    persona,
+    tipo: "COMPONENTE",
+    componente,
+  });
+
+  setMotivoPaquete("");
+  setOpenAnularPaquete(true);
+};
+
+const abrirAnulacionPersona = (
+  paquete: PaqueteAnulable,
+  persona: PersonaPaqueteAnulable
+) => {
+  if (!persona.puedeAnularPersona) return;
+
+  if (paquete.cantidad <= paquete.minimo) return;
+
+  setSeleccionAnulacionPaquete({
+    paquete,
+    persona,
+    tipo: "PERSONA",
+  });
+
+  setMotivoPaquete("");
+  setOpenAnularPaquete(true);
+};
+
+const confirmarAnulacionPaquete = async () => {
+  if (!mrSeleccionada?.reserva?._id) return;
+  if (!seleccionAnulacionPaquete) return;
+  if (!motivoPaquete.trim()) return;
+  if (savingPaquete) return;
+
+  const seleccion = seleccionAnulacionPaquete;
+
+  try {
+    setSavingPaquete(true);
+
+    await cafeApi.post("/pedidos/anular-paquete", {
+      reservaId: mrSeleccionada.reserva._id,
+      productoId: seleccion.paquete.productoId,
+      itemId: seleccion.paquete.itemId,
+      personaIndex: seleccion.persona.index,
+      tipoAnulacion: seleccion.tipo,
+      componente: seleccion.componente?.campo,
+      datosEsperados: seleccion.persona.datosOriginales,
+      motivo: motivoPaquete.trim(),
+    });
+
+    setSnackMsg(
+      seleccion.tipo === "PERSONA"
+        ? "Paquete anulado correctamente"
+        : "Componente anulado correctamente"
+    );
+
+    setSnackSeverity("success");
+    setSnackOpen(true);
+    setOpenAnularPaquete(false);
+    setSeleccionAnulacionPaquete(null);
+
+    // Recargar los paquetes directamente desde el backend
+    const actualizados = await cargarPaquetesAnulables(
+      mrSeleccionada.reserva._id
+    );
+
+    const actualizado = actualizados?.find(
+      (p) => p.itemId === seleccion.paquete.itemId
+    );
+
+    if (actualizado) {
+      setPaqueteSeleccionado(actualizado);
+    } else {
+      setPaqueteSeleccionado(null);
+      setOpenDetallePaquete(false);
+    }
+
+    await fetchMenuReservas();
+
+  } catch (e: any) {
+    console.error("Error anulando paquete:", e);
+
+    setSnackMsg(
+      e?.response?.data?.msg ||
+      "No se pudo realizar la anulación del paquete"
+    );
+
+    setSnackSeverity("error");
+    setSnackOpen(true);
+
+  } finally {
+    setSavingPaquete(false);
+  }
+};
+
+const filas = useMemo(() => reservas, [reservas]);
 
   return (
     <Box
@@ -476,7 +693,89 @@ export default function AnulacionesPedidos() {
                 </TableBody>
               </Table>
             </TableContainer>
-          )}
+                  )}
+
+          {/* SECCION INDEPENDIENTE DE PAQUETES ESPECIALES */}
+
+          {loadingPaquetes ? (
+            <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
+              <CircularProgress size={24} />
+            </Box>
+          ) : errorPaquetes ? (
+            <Alert severity="warning" sx={{ mt: 2 }}>
+              {errorPaquetes}
+            </Alert>
+          ) : paquetesAnulables.length > 0 ? (
+            <Box
+              sx={{
+                mt: 3,
+                pt: 2,
+                borderTop: "1px solid #ddd",
+              }}
+            >
+              <Typography
+                sx={{
+                  fontWeight: 800,
+                  color: "#1e3a8a",
+                  mb: 2,
+                }}
+              >
+                Paquetes especiales
+              </Typography>
+
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Paquete</TableCell>
+                      <TableCell>Cantidad</TableCell>
+                      <TableCell>Enviado</TableCell>
+                      <TableCell>Mínimo</TableCell>
+                      <TableCell>Máx. anular</TableCell>
+                      <TableCell>Acción</TableCell>
+                    </TableRow>
+                  </TableHead>
+
+                  <TableBody>
+                    {paquetesAnulables.map((p) => (
+                      <TableRow key={p.itemId}>
+                        <TableCell sx={{ fontWeight: 700 }}>
+                          {p.nombre}
+                        </TableCell>
+
+                        <TableCell>{p.cantidad}</TableCell>
+
+                        <TableCell>
+                          {p.cantidadEnviada}
+                        </TableCell>
+
+                        <TableCell>{p.minimo}</TableCell>
+
+                        <TableCell>{p.maxAnular}</TableCell>
+
+                        <TableCell>
+                          <Button
+                            variant="contained"
+                            color="warning"
+                            size="small"
+                            onClick={() => abrirPaquete(p)}
+                            sx={{
+                              textTransform: "none",
+                              fontWeight: 700,
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            Ver paquete
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Box>
+          ) : null}
+
         </DialogContent>
       </Dialog>
 
@@ -533,8 +832,294 @@ export default function AnulacionesPedidos() {
         </DialogActions>
       </Dialog>
 
-      <Snackbar
-        open={snackOpen}
+     {/* ============================================= */}
+{/* DETALLE EXCLUSIVO DE PAQUETES ESPECIALES       */}
+{/* ============================================= */}
+
+<Dialog
+  open={openDetallePaquete}
+  onClose={() => !savingPaquete && setOpenDetallePaquete(false)}
+  maxWidth="lg"
+  fullWidth
+>
+  <DialogTitle
+    sx={{
+      fontWeight: 800,
+      pr: 6,
+    }}
+  >
+    {paqueteSeleccionado?.nombre || "Paquete"}
+
+    <IconButton
+      onClick={() => setOpenDetallePaquete(false)}
+      disabled={savingPaquete}
+      size="small"
+      sx={{
+        position: "absolute",
+        right: 8,
+        top: 8,
+      }}
+    >
+      <CloseIcon />
+    </IconButton>
+  </DialogTitle>
+
+  <DialogContent>
+
+    <Typography sx={{ fontWeight: 700, mb: 2 }}>
+      Cantidad: {paqueteSeleccionado?.cantidad}
+      {" — "}
+      Mínimo: {paqueteSeleccionado?.minimo}
+      {" — "}
+      Máximo anulable: {paqueteSeleccionado?.maxAnular}
+    </Typography>
+
+    {paqueteSeleccionado &&
+      paqueteSeleccionado.cantidad <= paqueteSeleccionado.minimo && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          El paquete alcanzó su cantidad mínima.
+          No se pueden anular personas completas,
+          pero sí componentes enviados.
+        </Alert>
+      )}
+
+    <TableContainer>
+      <Table size="small">
+
+        <TableHead>
+          <TableRow>
+            <TableCell>Persona</TableCell>
+            <TableCell>Componentes del paquete</TableCell>
+            <TableCell>Paquete completo</TableCell>
+          </TableRow>
+        </TableHead>
+
+        <TableBody>
+          {paqueteSeleccionado?.personas.map((persona) => (
+            <TableRow key={persona.index}>
+
+              <TableCell
+                sx={{
+                  fontWeight: 800,
+                  verticalAlign: "top",
+                }}
+              >
+                {persona.index + 1}
+              </TableCell>
+
+              <TableCell>
+                {persona.componentes.length === 0 ? (
+                  <Typography sx={{ color: "#999" }}>
+                    Sin componentes seleccionados
+                  </Typography>
+                ) : (
+                  persona.componentes.map((componente) => (
+                    <Box
+                      key={componente.campo}
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 2,
+                        mb: 1,
+                        pb: 0.8,
+                        borderBottom: "1px solid #eee",
+                      }}
+                    >
+                      <Box>
+                        <Typography
+                          sx={{
+                            fontSize: 11,
+                            color: "#777",
+                            textTransform: "uppercase",
+                          }}
+                        >
+                          {componente.campo}
+                        </Typography>
+
+                        <Typography
+                          sx={{
+                            fontSize: 14,
+                            fontWeight: 600,
+                          }}
+                        >
+                          {componente.nombre}
+                        </Typography>
+
+                        {componente.campo === "plato" && (
+                          <Typography
+                            sx={{
+                              fontSize: 12,
+                              color: "#777",
+                            }}
+                          >
+                            {[
+                              persona.datosOriginales.termino,
+                              persona.datosOriginales.guarnicion,
+                            ].filter(Boolean).join(" — ")}
+                          </Typography>
+                        )}
+                      </Box>
+
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="error"
+                        disabled={
+                          !componente.puedeAnular ||
+                          savingPaquete
+                        }
+                        onClick={() => {
+                          if (!paqueteSeleccionado) return;
+
+                          abrirAnulacionComponente(
+                            paqueteSeleccionado,
+                            persona,
+                            componente
+                          );
+                        }}
+                        sx={{ textTransform: "none" }}
+                      >
+                        {componente.enviado
+                          ? "Anular"
+                          : "No enviado"}
+                      </Button>
+                    </Box>
+                  ))
+                )}
+              </TableCell>
+
+              <TableCell
+                sx={{
+                  verticalAlign: "top",
+                }}
+              >
+                <Button
+                  variant="contained"
+                  color="error"
+                  size="small"
+                  disabled={
+                    !persona.puedeAnularPersona ||
+                    savingPaquete ||
+                    Number(paqueteSeleccionado?.maxAnular || 0) <= 0
+                  }
+                  onClick={() => {
+                    if (!paqueteSeleccionado) return;
+
+                    abrirAnulacionPersona(
+                      paqueteSeleccionado,
+                      persona
+                    );
+                  }}
+                  sx={{
+                    textTransform: "none",
+                    fontWeight: 700,
+                  }}
+                >
+                  Anular paquete
+                </Button>
+              </TableCell>
+
+            </TableRow>
+          ))}
+        </TableBody>
+
+      </Table>
+    </TableContainer>
+
+  </DialogContent>
+
+  <DialogActions>
+    <Button
+      onClick={() => setOpenDetallePaquete(false)}
+      disabled={savingPaquete}
+    >
+      Cerrar
+    </Button>
+  </DialogActions>
+</Dialog>
+
+
+{/* ============================================= */}
+{/* CONFIRMACION DE ANULACION DE PAQUETE           */}
+{/* ============================================= */}
+
+<Dialog
+  open={openAnularPaquete}
+  onClose={() => !savingPaquete && setOpenAnularPaquete(false)}
+  maxWidth="xs"
+  fullWidth
+>
+
+  <DialogTitle sx={{ fontWeight: 800 }}>
+    Confirmar anulación
+  </DialogTitle>
+
+  <DialogContent>
+
+    <Typography sx={{ fontWeight: 700, mb: 1 }}>
+      {seleccionAnulacionPaquete?.paquete.nombre}
+      {" — Persona "}
+      {(seleccionAnulacionPaquete?.persona.index ?? 0) + 1}
+    </Typography>
+
+    {seleccionAnulacionPaquete?.tipo === "PERSONA" ? (
+      <Alert severity="warning" sx={{ mb: 2 }}>
+        Se anulará una persona completa del paquete.
+        La cuenta disminuirá en Bs.{" "}
+        {seleccionAnulacionPaquete.paquete.precio}.
+      </Alert>
+    ) : (
+      <Alert severity="info" sx={{ mb: 2 }}>
+        Se anulará únicamente{" "}
+        {seleccionAnulacionPaquete?.componente?.nombre}.
+        El importe del paquete no cambiará.
+      </Alert>
+    )}
+
+    <TextField
+      label="Motivo de anulación"
+      size="small"
+      fullWidth
+      multiline
+      minRows={3}
+      value={motivoPaquete}
+      disabled={savingPaquete}
+      onChange={(e) => setMotivoPaquete(e.target.value)}
+    />
+
+  </DialogContent>
+
+  <DialogActions sx={{ px: 3, pb: 3 }}>
+
+    <Button
+      onClick={() => setOpenAnularPaquete(false)}
+      disabled={savingPaquete}
+    >
+      Cancelar
+    </Button>
+
+    <Button
+      variant="contained"
+      color="error"
+      onClick={confirmarAnulacionPaquete}
+      disabled={savingPaquete || !motivoPaquete.trim()}
+      sx={{
+        textTransform: "none",
+        fontWeight: 800,
+      }}
+    >
+      {savingPaquete
+        ? "Anulando..."
+        : "Confirmar anulación"}
+    </Button>
+
+  </DialogActions>
+</Dialog>
+
+
+<Snackbar
+  open={snackOpen}
         onClose={() => setSnackOpen(false)}
         autoHideDuration={2500}
         anchorOrigin={{ vertical: "top", horizontal: "center" }}
